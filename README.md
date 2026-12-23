@@ -107,7 +107,7 @@ all of which have free tiers, and a PostgreSQL database with the `vector`
 extension (a free [Supabase](https://supabase.com) project works).
 
 ```bash
-git clone https://github.com/23f2001127/artha-neeti.git
+git clone https://github.com/bayesed-opinion/artha-neeti.git
 cd artha-neeti
 cp .env.example .env        # then fill in the four required values
 ```
