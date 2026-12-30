@@ -39,6 +39,7 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/', timeout=4)"
 
-# --proxy-headers: behind Render's router or the nginx container, the client
-# address comes from X-Forwarded-For, which the per-IP throttle depends on.
-CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips='*'"]
+# Uvicorn believes forwarded headers only from the addresses in FORWARDED_ALLOW_IPS
+# (default 127.0.0.1). The per-visitor limit reads the client address itself, see
+# TRUSTED_PROXY_COUNT and CLIENT_IP_HEADER in app/README.md.
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers"]

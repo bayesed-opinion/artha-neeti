@@ -68,7 +68,8 @@ def tile_icon(mark: Image.Image, size: int, radius_ratio: float = 0.22, padding:
     """The mark on a rounded navy tile - legible on light and dark browser chrome."""
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, size - 1, size - 1), radius=int(size * radius_ratio), fill=255)
+    box = (0, 0, size - 1, size - 1)
+    ImageDraw.Draw(mask).rounded_rectangle(box, radius=int(size * radius_ratio), fill=255)
     canvas.paste(Image.new("RGBA", (size, size), TILE + (255,)), (0, 0), mask)
     inner = int(size * (1 - 2 * padding))
     scaled = mark.copy()

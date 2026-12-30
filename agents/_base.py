@@ -20,8 +20,9 @@ import os
 import re
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -31,7 +32,7 @@ if str(_REPO_ROOT) not in sys.path:
 load_dotenv(_REPO_ROOT / ".env", override=False)
 
 from langchain_core.callbacks import AsyncCallbackHandler  # noqa: E402
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage  # noqa: E402
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage  # noqa: E402
 from langchain_core.tools import StructuredTool  # noqa: E402
 from langchain_groq import ChatGroq  # noqa: E402
 from langgraph.prebuilt import create_react_agent  # noqa: E402
@@ -149,7 +150,9 @@ def fit_messages(messages: list, max_input_tokens: int) -> list:
             continue
         cut = len(text) - keep
         out[i] = out[i].model_copy(
-            update={"content": text[:keep] + f"\n...[{cut} characters omitted to fit the model's request limit]"}
+            update={
+                "content": text[:keep] + f"\n...[{cut} characters omitted to fit the model's request limit]"
+            }
         )
         excess -= cut
     return out
@@ -287,7 +290,9 @@ class RateLimitedChatGroq(ChatGroq):
             return "next"
         if is_too_large_error(exc):
             if attempt == 0:
-                state["messages"], state["budget"] = self._refit_after_413(state["messages"], exc, state["budget"])
+                state["messages"], state["budget"] = self._refit_after_413(
+                    state["messages"], exc, state["budget"]
+                )
                 return "retry"
             state["too_large"] = True
             state["errors"].append(f"{cand}: request too large after compaction")
@@ -302,7 +307,8 @@ class RateLimitedChatGroq(ChatGroq):
             if "per day" in text or "(tpd)" in text or "(rpd)" in text:
                 state["daily_limit"] = True
             hint = _RETRY_AFTER_RE.search(text)
-            state["wait"] = max(state.get("wait", 0.0), _parse_wait(hint.group(1)) if hint else _DEFAULT_RATE_WAIT)
+            wait = _parse_wait(hint.group(1)) if hint else _DEFAULT_RATE_WAIT
+            state["wait"] = max(state.get("wait", 0.0), wait)
             return "next"
         return "raise"
 

@@ -11,9 +11,10 @@ import json
 import os
 import statistics
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Any, Iterator
+from typing import Any
 
 import psycopg2
 import psycopg2.extras
@@ -111,7 +112,7 @@ class DBError(RuntimeError):
 
 
 @contextmanager
-def connect() -> Iterator["psycopg2.extensions.connection"]:
+def connect() -> Iterator[psycopg2.extensions.connection]:
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise DBError("DATABASE_URL is not set (checked the environment and the project .env).")
@@ -148,9 +149,20 @@ def create_job(query: str, *, conversation_id: str | None = None, parent_job_id:
 
 
 def count_jobs_since(cutoff: datetime) -> int:
-    """Research jobs created at or after `cutoff` (the daily job cap)."""
+    """Research and filing jobs created at or after `cutoff` (the daily job cap)."""
     with connect() as conn, conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM research_jobs WHERE created_at >= %s", (cutoff,))
+        cur.execute(
+            """SELECT (SELECT count(*) FROM research_jobs WHERE created_at >= %(cutoff)s)
+                    + (SELECT count(*) FROM filing_upload_jobs WHERE created_at >= %(cutoff)s)""",
+            {"cutoff": cutoff},
+        )
+        return cur.fetchone()[0]
+
+
+def count_followups_since(cutoff: datetime) -> int:
+    """Follow-up questions answered at or after `cutoff` (the daily follow-up cap)."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM followup_turns WHERE created_at >= %s", (cutoff,))
         return cur.fetchone()[0]
 
 

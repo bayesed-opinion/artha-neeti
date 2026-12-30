@@ -14,7 +14,7 @@ over MCP and ``app/visuals.py`` calls them directly for charts.
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import yfinance as yf
@@ -98,7 +98,7 @@ def _load(ticker: str) -> tuple[yf.Ticker, dict]:
 
 def _now_utc_iso() -> str:
     """Current UTC time, seconds precision, as an ISO-8601 string."""
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _statement_values(df, *names: str, n: int = 2) -> list[float]:
@@ -216,7 +216,7 @@ def get_fundamentals(ticker: str) -> dict:
 
     last_fy_end = info.get("lastFiscalYearEnd")
     if isinstance(last_fy_end, (int, float)):
-        last_fy_end = datetime.fromtimestamp(last_fy_end, timezone.utc).strftime("%Y-%m-%d")
+        last_fy_end = datetime.fromtimestamp(last_fy_end, UTC).strftime("%Y-%m-%d")
     else:
         last_fy_end = None
 

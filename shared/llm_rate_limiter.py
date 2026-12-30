@@ -41,11 +41,11 @@ import os
 import sqlite3
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Iterator
 
 try:  # stdlib on 3.9+; needs the `tzdata` package on Windows (it's in requirements.txt)
     from zoneinfo import ZoneInfo
@@ -55,7 +55,7 @@ try:  # stdlib on 3.9+; needs the `tzdata` package on Windows (it's in requireme
     # a close-enough, conservative approximation for all families.
     _RESET_TZ = ZoneInfo("America/Los_Angeles")
 except Exception:  # pragma: no cover
-    _RESET_TZ = timezone.utc
+    _RESET_TZ = UTC
 
 
 class QuotaExceededError(RuntimeError):

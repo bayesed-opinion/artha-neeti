@@ -6,8 +6,10 @@ Same conventions as market_data_mcp / research_mcp: plain args in, plain dicts o
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
+
+import psycopg2
 
 from . import config, db
 from .db import DBError
@@ -55,7 +57,7 @@ _STATEMENT_ALIASES = {
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _resolve_ticker(ticker: str) -> str:
@@ -87,6 +89,14 @@ def _company_name(ticker: str, rows: list[dict[str, Any]]) -> str:
     if rows and rows[0].get("company"):
         return rows[0]["company"]
     return config.company_name(ticker)
+
+
+def _filing_source(ticker: str) -> str | None:
+    """Label for a report that visitors added, so that citations can say so."""
+    try:
+        return db.source_label(ticker)
+    except (DBError, psycopg2.Error):
+        return None
 
 
 def _ensure_ticker_available(ticker: str) -> str | None:
@@ -129,6 +139,7 @@ def search_filing(query: str, ticker: str, top_k: int = 5) -> dict:
     return {
         "ticker": ticker,
         "company": _company_name(ticker, rows),
+        "filing_source": _filing_source(ticker),
         "query": str(query).strip(),
         "top_k": top_k,
         "count": len(hits),
@@ -198,6 +209,7 @@ def get_financial_statement_section(ticker: str, statement_type: str) -> dict:
     return {
         "ticker": ticker,
         "company": _company_name(ticker, merged),
+        "filing_source": _filing_source(ticker),
         "statement_type": key,
         "semantic_query": semantic_query,
         "pages_returned": pages,
@@ -268,6 +280,7 @@ def compare_yoy_metrics(ticker: str, metric: str) -> dict:
     return {
         "ticker": ticker,
         "company": _company_name(ticker, merged[:8]),
+        "filing_source": _filing_source(ticker),
         "metric": metric,
         "fiscal_year": fy,
         "basis": (

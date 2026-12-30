@@ -222,6 +222,25 @@ _SECTION_NAMES = {
 }
 
 
+def _filing_source(filings: dict | None) -> str | None:
+    """"uploaded by a visitor" or similar, when the annual report used is one
+    that a visitor added; None for the reports the site was set up with."""
+    for block in ((filings or {}).get("provenance") or {}).values():
+        if isinstance(block, dict) and block.get("filing_source"):
+            return block["filing_source"]
+    return None
+
+
+def _mark_filing_source(source: str, label: str | None) -> str:
+    """Add the label to an annual-report citation: "filings (p.12)" becomes
+    "filings (p.12, uploaded by a visitor)"."""
+    if not label or not source.lower().startswith("filings"):
+        return source
+    if source.endswith(")"):
+        return f"{source[:-1]}, {label})"
+    return f"{source} ({label})"
+
+
 def _unavailable_reason(error: Any) -> str:
     """User-facing reason a specialist's section is missing; never the raw exception."""
     text = str(error or "").lower()
@@ -335,13 +354,23 @@ async def synthesize(
         else:
             unavailable[key] = "Not part of this analysis."
 
+    filing_source = _filing_source(ok.get("filings"))
     sources_by_claim = {
         c.claim: {
-            "sources": [s.strip() for s in _SOURCE_SPLIT_RE.split(c.sources or "") if s.strip()],
+            "sources": [
+                _mark_filing_source(s.strip(), filing_source)
+                for s in _SOURCE_SPLIT_RE.split(c.sources or "") if s.strip()
+            ],
             "caveat": c.caveat,
         }
         for c in report.key_claims
     }
+
+    overall_caveats = list(report.overall_caveats or [])
+    if filing_source:
+        overall_caveats.append(
+            f"The annual report used here was {filing_source} and has not been checked by the site owner."
+        )
 
     missing_data = list(report.missing_data or [])
     for k in missing:
@@ -366,7 +395,7 @@ async def synthesize(
         "sections": sections,
         "unavailable": unavailable,
         "conflicts_flagged": [c.model_dump() for c in report.conflicts_flagged],
-        "overall_caveats": report.overall_caveats,
+        "overall_caveats": overall_caveats,
         "missing_data": missing_data,
         "sources_by_claim": sources_by_claim,
         "specialists_used": sorted(ok),

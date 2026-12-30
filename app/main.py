@@ -13,17 +13,19 @@ import logging
 import os
 import time
 import uuid
-from collections import defaultdict, deque
+from collections import deque
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from agents.filings_agent import ingested_tickers
-from app import db, filings, followups, jobs
+from app import db, filings, followups, guards, jobs
 from app.report_pdf import render_report_pdf
+from mcp_servers.filings_rag_mcp import db as filings_db
 from shared import llm_rate_limiter as rl
 
 logging.basicConfig(level=logging.INFO)
@@ -33,13 +35,42 @@ log = logging.getLogger("arthaneeti.api")
 _TASKS: set[asyncio.Task] = set()
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
+_DB_ERRORS = (db.DBError, filings_db.DBError)
+_DB_RETRY_SECONDS = 30.0
+
+
+def _prepare_database() -> None:
     db.init_schema()
+    filings_db.init_schema()
     interrupted = db.fail_stale_jobs()
     if interrupted:
         log.warning("closed %d job(s) left unfinished by a previous process", interrupted)
+
+
+async def _prepare_database_later() -> None:
+    while True:
+        await asyncio.sleep(_DB_RETRY_SECONDS)
+        try:
+            await asyncio.to_thread(_prepare_database)
+        except _DB_ERRORS as exc:
+            log.error("the database is still unavailable: %s", exc)
+        else:
+            log.info("the database is available again")
+            return
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    retry = None
+    try:
+        await asyncio.to_thread(_prepare_database)
+    except _DB_ERRORS as exc:
+        # Exiting here would leave the host restarting the API while visitors wait.
+        log.error("starting without the database: %s", exc)
+        retry = asyncio.create_task(_prepare_database_later())
     yield
+    if retry:
+        retry.cancel()
 
 
 app = FastAPI(
@@ -54,6 +85,8 @@ app = FastAPI(
 _cors_extra_origins = [
     o.strip() for o in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",") if o.strip()
 ]
+# Added before CORS so that a refused upload still carries the CORS headers.
+app.add_middleware(guards.BodyLimit, path="/filings/upload", max_bytes=lambda: filings.MAX_UPLOAD_BYTES)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
@@ -66,17 +99,25 @@ app.add_middleware(
 # The daily cap is global rather than per visitor: the LLM quota it protects is
 # shared by every user of the deployment. 0 disables it.
 _MAX_DAILY_JOBS = int(os.environ.get("MAX_DAILY_JOBS", "0"))
+# Follow-ups cost one LLM call each, so they have a separate, higher cap.
+_MAX_DAILY_FOLLOWUPS = int(os.environ.get("MAX_DAILY_FOLLOWUPS", "100"))
 
 # Burst protection per client IP. In memory: it only has to hold within one process.
 _THROTTLE_WINDOW_S = 60.0
 _THROTTLE_MAX_PER_WINDOW = int(os.environ.get("IP_THROTTLE_PER_MINUTE", "6"))
-_ip_hits: dict[str, deque[float]] = defaultdict(deque)
+_ip_hits: dict[str, deque[float]] = {}
+
+# Where the caller's address comes from; see guards.client_address.
+_TRUSTED_PROXY_COUNT = int(os.environ.get("TRUSTED_PROXY_COUNT", "1"))
+_CLIENT_IP_HEADER = os.environ.get("CLIENT_IP_HEADER", "").strip()
 
 
 def _check_ip_throttle(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
+    ip = guards.client_address(request, proxies=_TRUSTED_PROXY_COUNT, header=_CLIENT_IP_HEADER)
     now = time.monotonic()
-    hits = _ip_hits[ip]
+    for known in [k for k, seen in _ip_hits.items() if now - seen[-1] > _THROTTLE_WINDOW_S]:
+        del _ip_hits[known]
+    hits = _ip_hits.setdefault(ip, deque())
     while hits and now - hits[0] > _THROTTLE_WINDOW_S:
         hits.popleft()
     if len(hits) >= _THROTTLE_MAX_PER_WINDOW:
@@ -84,15 +125,27 @@ def _check_ip_throttle(request: Request) -> None:
     hits.append(now)
 
 
+def _day_ago() -> datetime:
+    return datetime.now(UTC) - timedelta(hours=24)
+
+
+def _daily_cap_reached() -> bool:
+    return _MAX_DAILY_JOBS > 0 and db.count_jobs_since(_day_ago()) >= _MAX_DAILY_JOBS
+
+
 def _check_daily_job_cap() -> None:
-    if _MAX_DAILY_JOBS <= 0:
-        return
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
-    count = db.count_jobs_since(cutoff)
-    if count >= _MAX_DAILY_JOBS:
+    if _daily_cap_reached():
         raise HTTPException(
             status_code=429,
             detail="Today's research limit has been reached. Please try again tomorrow.",
+        )
+
+
+def _check_daily_followup_cap() -> None:
+    if _MAX_DAILY_FOLLOWUPS > 0 and db.count_followups_since(_day_ago()) >= _MAX_DAILY_FOLLOWUPS:
+        raise HTTPException(
+            status_code=429,
+            detail="Today's follow-up limit has been reached. Please try again tomorrow.",
         )
 
 
@@ -102,6 +155,18 @@ class ResearchRequest(BaseModel):
         max_length=500,
         examples=["give me a complete research view on TCS"],
     )
+
+
+async def _database_unavailable(_: Request, exc: Exception) -> JSONResponse:
+    log.error("%s", exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database is not available right now. Please try again later."},
+    )
+
+
+for _error in _DB_ERRORS:
+    app.add_exception_handler(_error, _database_unavailable)
 
 
 @app.get("/")
@@ -122,8 +187,14 @@ def root() -> dict:
 
 @app.get("/status")
 def status() -> dict:
-    """Current usage of each rate-limited LLM bucket."""
-    return {"buckets": rl.snapshot()}
+    """Whether new research can start now. The remaining quota is not public."""
+    families: dict[str, bool] = {}
+    for bucket, usage in rl.snapshot().items():
+        family = bucket.split(":")[0]
+        has_room = usage["day_remaining"] > 0 and usage["day_tokens_remaining"] != 0
+        families[family] = families.get(family, False) or has_room
+    busy = not all(families.values()) or _daily_cap_reached()
+    return {"status": "busy" if busy else "available"}
 
 
 @app.post("/research", status_code=202)
@@ -215,7 +286,9 @@ async def get_report_pdf(job_id: uuid.UUID) -> Response:
         pdf_bytes = await asyncio.to_thread(render_report_pdf, report)
     except Exception as exc:  # noqa: BLE001
         log.exception("PDF render failed for job %s", job_id)
-        raise HTTPException(status_code=500, detail="The PDF could not be generated. Please try again.") from exc
+        raise HTTPException(
+            status_code=500, detail="The PDF could not be generated. Please try again."
+        ) from exc
 
     tickers = list((row["report"].get("reports") or {}).keys())
     slug = "-".join(t.lower() for t in tickers) or "report"
@@ -227,12 +300,14 @@ async def get_report_pdf(job_id: uuid.UUID) -> Response:
 
 
 @app.post("/research/{job_id}/followups")
-async def ask_followup(job_id: uuid.UUID, req: FollowupRequest) -> dict:
+async def ask_followup(job_id: uuid.UUID, req: FollowupRequest, request: Request) -> dict:
     """Answer a follow-up question from the finished report in one LLM call.
 
     When the report can't answer it, the response carries
     ``sufficient_data: false`` and a ``standalone_query`` to send to
     .../followups/escalate for a new research run."""
+    _check_ip_throttle(request)
+    await asyncio.to_thread(_check_daily_followup_cap)
     try:
         return await followups.ask(str(job_id), req.query.strip())
     except followups.FollowupError as exc:
@@ -285,8 +360,6 @@ async def escalate_followup(job_id: uuid.UUID, req: EscalateFollowupRequest, req
 def list_companies() -> dict:
     """Companies with an indexed annual report (all three specialists), and the
     market-data-and-news coverage every other NSE company gets."""
-    from mcp_servers.filings_rag_mcp import db as filings_db
-
     names = filings_db.company_names()
     full = [{"ticker": t, "name": names.get(t, t)} for t in ingested_tickers()]
     return {
@@ -311,6 +384,30 @@ class FetchFilingRequest(BaseModel):
     fiscal_year: str | None = Field(None, max_length=20, examples=["2024-25"])
 
 
+async def _open_filing_job(ticker: str, admin_token: str | None) -> tuple[str, bool]:
+    """Checks shared by upload and fetch. Returns the normalized ticker, claimed
+    for indexing, and whether an existing report is being replaced."""
+    try:
+        norm_ticker = filings.validate_ticker(ticker)
+    except filings.UploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    admin = guards.is_admin(admin_token)
+    if admin_token and not admin:
+        raise HTTPException(status_code=403, detail="The admin token is not correct.")
+    exists = await asyncio.to_thread(filings.has_filing, norm_ticker)
+    if exists and not admin:
+        raise HTTPException(
+            status_code=409,
+            detail=f"The annual report for {norm_ticker} is already available. "
+            "Only the site owner can replace it.",
+        )
+    await asyncio.to_thread(_check_daily_job_cap)
+    if not filings.claim(norm_ticker):
+        raise HTTPException(status_code=409, detail=f"A report for {norm_ticker} is already being added.")
+    return norm_ticker, exists
+
+
 @app.post("/filings/upload", status_code=202)
 async def upload_filing(
     request: Request,
@@ -318,24 +415,34 @@ async def upload_filing(
     ticker: str = Form(..., description="NSE-style symbol, e.g. RELIANCE, M&M."),
     company: str | None = Form(None, description="Display name; defaults to the ticker."),
     fiscal_year: str | None = Form(None, description="e.g. '2024-25'; left blank if unknown."),
+    x_admin_token: str | None = Header(None, description="Needed only to replace an existing report."),
 ) -> dict:
-    """Index an uploaded annual-report PDF; poll GET /filings/jobs/{job_id}."""
+    """Index an uploaded annual-report PDF; poll GET /filings/jobs/{job_id}.
+
+    Anyone can add a report that is missing. Replacing one needs ADMIN_TOKEN."""
     _check_ip_throttle(request)
-    content = await file.read()
     try:
-        norm_ticker = filings.validate_upload(file.filename or "", len(content), ticker)
+        content = await filings.read_pdf(file)
+    except filings.TooLargeError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except filings.UploadError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    norm_ticker, replace = await _open_filing_job(ticker, x_admin_token)
 
-    job_id = await asyncio.to_thread(
-        db.create_upload_job,
-        ticker=norm_ticker, company=(company or None), fiscal_year=(fiscal_year or None),
-        filename=file.filename or "upload.pdf", source="upload",
-    )
-    pdf_path = await asyncio.to_thread(filings.save_upload, content, job_id, norm_ticker)
+    try:
+        job_id = await asyncio.to_thread(
+            db.create_upload_job,
+            ticker=norm_ticker, company=(company or None), fiscal_year=(fiscal_year or None),
+            filename=file.filename or "upload.pdf", source="upload",
+        )
+        pdf_path = await asyncio.to_thread(filings.save_upload, content, job_id, norm_ticker)
+    except BaseException:
+        filings.release(norm_ticker)
+        raise
     task = asyncio.create_task(
         filings.run_upload_job(
-            job_id, pdf_path, ticker=norm_ticker, company=company, fiscal_year=fiscal_year
+            job_id, pdf_path, ticker=norm_ticker, company=company, fiscal_year=fiscal_year,
+            replace=replace, source="admin" if guards.is_admin(x_admin_token) else "visitor",
         )
     )
     _TASKS.add(task)
@@ -344,24 +451,29 @@ async def upload_filing(
 
 
 @app.post("/filings/fetch", status_code=202)
-async def fetch_filing(req: FetchFilingRequest, request: Request) -> dict:
+async def fetch_filing(
+    req: FetchFilingRequest, request: Request, x_admin_token: str | None = Header(None)
+) -> dict:
     """Search for the company's annual-report PDF and index it.
 
     Only direct PDF links in search results are accepted; when none is found the
     job ends in 'error' and the client should offer an upload instead."""
     _check_ip_throttle(request)
-    try:
-        norm_ticker = filings.validate_fetch_request(req.ticker)
-    except filings.UploadError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    norm_ticker, replace = await _open_filing_job(req.ticker, x_admin_token)
 
-    job_id = await asyncio.to_thread(
-        db.create_upload_job,
-        ticker=norm_ticker, company=req.company, fiscal_year=req.fiscal_year,
-        filename=f"{norm_ticker} (auto-fetch)", source="fetch",
-    )
+    try:
+        job_id = await asyncio.to_thread(
+            db.create_upload_job,
+            ticker=norm_ticker, company=req.company, fiscal_year=req.fiscal_year,
+            filename=f"{norm_ticker} (auto-fetch)", source="fetch",
+        )
+    except BaseException:
+        filings.release(norm_ticker)
+        raise
     task = asyncio.create_task(
-        filings.run_fetch_job(job_id, ticker=norm_ticker, company=req.company, fiscal_year=req.fiscal_year)
+        filings.run_fetch_job(
+            job_id, ticker=norm_ticker, company=req.company, fiscal_year=req.fiscal_year, replace=replace
+        )
     )
     _TASKS.add(task)
     task.add_done_callback(_TASKS.discard)

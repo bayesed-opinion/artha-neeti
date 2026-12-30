@@ -69,10 +69,12 @@ class _FollowupAnswer(BaseModel):
         description="true if the given report content is enough to answer this follow-up directly"
     )
     answer: str | None = Field(
-        default=None, description="the answer, grounded ONLY in the given report - set when sufficient_data is true"
+        default=None,
+        description="the answer, grounded ONLY in the given report - set when sufficient_data is true",
     )
     caveat: str | None = Field(
-        default=None, description="strongest relevant hedge carried from the report, or null if genuinely unhedged"
+        default=None,
+        description="strongest relevant hedge carried from the report, or null if genuinely unhedged",
     )
     missing_reason: str | None = Field(
         default=None,
@@ -205,4 +207,6 @@ def answer_followup_sync(
     model_name: str = DEFAULT_MODEL,
 ) -> dict:
     """Blocking wrapper around :func:`answer_followup` for scripts."""
-    return asyncio.run(answer_followup(original_query, report, prior_turns, follow_up_query, model_name=model_name))
+    return asyncio.run(
+        answer_followup(original_query, report, prior_turns, follow_up_query, model_name=model_name)
+    )

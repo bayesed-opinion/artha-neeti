@@ -1,10 +1,11 @@
 # tests
 
-pytest suites in two groups.
+pytest suites in three groups. CI runs the first two.
 
 | Folder | Scope | Needs |
 | --- | --- | --- |
 | `unit/` | Offline logic: request fitting and failure handling, tool-result compaction, attribution, the rate limiter across processes, ticker validation, entity matching, API limits, PDF rendering | Nothing external |
+| `database/` | SQL of the filings store and the daily counts, including the upgrade of existing tables | An empty PostgreSQL with pgvector in `TEST_DATABASE_URL`; its tables are dropped |
 | `integration/` | Each MCP server, each agent, the planner and the API against the real providers | API keys, database, `--live` |
 
 ```bash

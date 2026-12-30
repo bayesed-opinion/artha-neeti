@@ -117,7 +117,9 @@ def _compact(result: Any) -> Any:
         if k in ("results", "articles", "announcements") and isinstance(v, list):
             out[k] = [
                 {
-                    kk: (vv[:200] + "..." if kk == "snippet" and isinstance(vv, str) and len(vv) > 200 else vv)
+                    kk: vv[:200] + "..."
+                    if kk == "snippet" and isinstance(vv, str) and len(vv) > 200
+                    else vv
                     for kk, vv in it.items()
                     if kk in ("title", "url", "published_date", "snippet", "source_score",
                               "mentions_company", "matched_keywords", "likely_announcement",
@@ -170,7 +172,9 @@ def _flag_breakdown(items: list) -> dict:
     n = len(items)
     return {
         "total": n,
-        "mentions_company_true": sum(1 for it in items if isinstance(it, dict) and it.get("mentions_company")),
+        "mentions_company_true": sum(
+            1 for it in items if isinstance(it, dict) and it.get("mentions_company")
+        ),
         "likely_announcement_true": sum(
             1 for it in items if isinstance(it, dict) and it.get("likely_announcement")
         ),
