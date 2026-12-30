@@ -10,7 +10,8 @@ import os
 
 import pytest
 
-from mcp_servers.filings_rag_mcp import db, retrieval as rt
+from mcp_servers.filings_rag_mcp import db
+from mcp_servers.filings_rag_mcp import retrieval as rt
 
 pytestmark = [pytest.mark.live, pytest.mark.pace(float(os.environ.get("GEMINI_TEST_SPACING_S", "1.5")))]
 

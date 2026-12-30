@@ -25,6 +25,7 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from mcp.server.mcpserver import MCPServer  # noqa: E402
+
 from mcp_servers.filings_rag_mcp import retrieval as rt  # noqa: E402
 
 server = MCPServer(

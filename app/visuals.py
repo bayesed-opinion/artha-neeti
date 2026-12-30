@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from mcp_servers.market_data_mcp import market_data as md
@@ -160,14 +160,14 @@ def build(report: dict) -> dict | None:
 
     signals = report.get("signals") or {}
     companies = {}
-    for ticker, pack in zip(tickers, packs):
+    for ticker, pack in zip(tickers, packs, strict=False):
         sentiment = (signals.get(ticker) or {}).get("sentiment")
         if sentiment:
             pack["sentiment"] = sentiment
         companies[ticker] = pack
 
     visuals: dict[str, Any] = {
-        "as_of": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "as_of": datetime.now(UTC).replace(microsecond=0).isoformat(),
         "companies": companies,
     }
     if len(companies) > 1:

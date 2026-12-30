@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 from agents import planner
 from app import db, visuals
@@ -59,7 +60,8 @@ def _progress_writer(job_id: str) -> Callable[[dict], None]:
             # Estimated once, when the run's shape is known, so the client has a
             # stable number to count down from.
             try:
-                seconds, samples = db.estimate_duration_seconds(frag["mode"], db.planned_tasks(frag.get("routing")))
+                tasks = db.planned_tasks(frag.get("routing"))
+                seconds, samples = db.estimate_duration_seconds(frag["mode"], tasks)
             except Exception:  # noqa: BLE001 - an ETA is a nicety, never fatal
                 seconds, samples = None, 0
             if seconds is not None:
@@ -79,7 +81,7 @@ RUN_FAILED_MESSAGE = "The research run failed unexpectedly. Please try again."
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 async def _heartbeat(job_id: str) -> None:

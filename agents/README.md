@@ -6,7 +6,7 @@ and answer follow-up questions.
 
 | Module | Role | Works from |
 | --- | --- | --- |
-| `planner.py` | Routes a question and runs the whole pipeline | The user's question |
+| `planner/` | Routes a question and runs the whole pipeline | The user's question |
 | `market_data_agent.py` | Prices, valuation, ratios, peers | market-data-mcp |
 | `news_sentiment_agent.py` | Recent news, sentiment, announcements | research-mcp |
 | `filings_agent.py` | Annual-report disclosures with page citations | filings-rag-mcp |
@@ -118,7 +118,7 @@ either answers from the report, keeping the relevant caveat, or returns
 references ("its", "that company") are resolved, ready to start a new run. It
 sees only the finished report, not raw tool output.
 
-## Planner (`planner.py`)
+## Planner (`planner/`)
 
 ```
 START → route → gather → synthesize → [compare | portfolio] → finalize → END

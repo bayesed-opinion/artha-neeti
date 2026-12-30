@@ -7,7 +7,7 @@ module under the environment it needs and restores it afterwards.
 from __future__ import annotations
 
 import importlib
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -92,7 +92,7 @@ def test_daily_cap_enforced_at_limit(load_main, monkeypatch: pytest.MonkeyPatch,
     else:
         main._check_daily_job_cap()
 
-    window = datetime.now(timezone.utc) - cutoffs[0]
+    window = datetime.now(UTC) - cutoffs[0]
     assert timedelta(hours=23, minutes=59) < window <= timedelta(hours=24, minutes=1)
 
 

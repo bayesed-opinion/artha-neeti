@@ -7,6 +7,10 @@
   live market data, recent news and the companies' own annual reports.
 </p>
 
+<p align="center">
+  <a href="https://artha-neeti.vercel.app">Live site</a> · For information only, not investment advice
+</p>
+
 ---
 
 ArthaNeeti turns a plain-English question into a cited research report. Ask
@@ -18,6 +22,12 @@ report with charts, sources for every claim, and the points where the sources
 disagree.
 
 The name is Sanskrit: *artha* (wealth) and *nīti* (policy, method).
+
+![Question form with example questions](assets/screenshots/research.png)
+
+![Report with key figures, price chart and returns](assets/screenshots/report.png)
+
+The second screenshot shows a made-up company with sample figures.
 
 ## Features
 
@@ -37,8 +47,8 @@ The name is Sanskrit: *artha* (wealth) and *nīti* (policy, method).
   specialist's status updates as it works.
 - **Follow-up questions.** Answered from the finished report in one call, or
   turned into a new research run when the report can't answer them.
-- **Any annual report.** Upload a company's annual report, or let ArthaNeeti
-  find it, to add annual-report analysis for that company.
+- **Any annual report.** Upload a missing company's annual report, or let
+  ArthaNeeti find it. Citations from such a report say where it came from.
 
 ## Architecture
 
@@ -57,13 +67,13 @@ flowchart LR
     G --> FA["Annual report agent"] --> M3[["filings-rag-mcp"]] --> PG[("Postgres + pgvector")]
 
     API --> DB[("Postgres<br/>jobs and reports")]
-    API --> V["Charts and PDF<br/>app/visuals.py, app/report_pdf.py"]
+    API --> V["Charts and PDF<br/>app/visuals.py, app/report_pdf"]
 ```
 
 - **API** (`app/`): research runs take minutes, so they are jobs. `POST
   /research` returns a job id immediately; clients poll for routing, progress
   and the report. Chart data is computed from market data without an LLM.
-- **Planner** (`agents/planner.py`): a LangGraph graph that routes the
+- **Planner** (`agents/planner/`): a LangGraph graph that routes the
   question, runs specialists with bounded concurrency, synthesizes one report
   per company, then compares companies or analyses the portfolio.
 - **Specialist agents** (`agents/`): ReAct agents on Groq, each connected to one
@@ -174,6 +184,7 @@ The full endpoint reference is in [`app/README.md`](app/README.md).
 ```bash
 pip install -r requirements-dev.txt
 pytest                      # offline unit tests
+ruff check .                # lint
 pytest --live               # also run integration tests against the real APIs
 ```
 
@@ -196,8 +207,10 @@ Live: <https://artha-neeti.vercel.app> (API: <https://arthaneeti-api.onrender.co
    set `VITE_API_BASE_DIRECT` to the Render URL. Note the site URL once deployed.
 3. **Render:** set `CORS_ALLOWED_ORIGINS` to the Vercel URL.
 
-`MAX_DAILY_JOBS` and `IP_THROTTLE_PER_MINUTE` (set in `render.yaml`) protect the
-shared LLM quota on a public deployment. `PLANNER_MAX_CONCURRENCY=1` keeps a run
+`MAX_DAILY_JOBS`, `MAX_DAILY_FOLLOWUPS` and `IP_THROTTLE_PER_MINUTE` (set in
+`render.yaml`) protect the shared LLM quota on a public deployment. Render also
+generates `ADMIN_TOKEN`, which is needed to replace an annual report that is
+already indexed; see [`app/README.md`](app/README.md). `PLANNER_MAX_CONCURRENCY=1` keeps a run
 within the free plan's 512 MB, since each specialist runs its own server process. Render's free plan sleeps after 15
 minutes without traffic and takes up to a minute to wake.
 
@@ -209,6 +222,8 @@ minutes without traffic and takes up to a minute to wake.
   single year; multi-year trends come from market data.
 - Sentiment scores are the classifier's own confidence, not calibrated
   probabilities, and cover a sample of recent coverage.
+- An annual report added by a visitor is indexed as it is. Its content is not
+  checked, so its citations carry a label.
 - Reports are for information only and are not investment advice.
 
 ## License
@@ -217,4 +232,4 @@ minutes without traffic and takes up to a minute to wake.
 
 ## Author
 
-Designed and built by **Antareep Ghosh**: [GitHub](https://github.com/23f2001127) · [LinkedIn](https://www.linkedin.com/in/antareep-ghosh-7a55492bb/)
+Designed and built by **Antareep Ghosh**: [GitHub](https://github.com/bayesed-opinion) · [LinkedIn](https://www.linkedin.com/in/antareep-ghosh-7a55492bb/)
