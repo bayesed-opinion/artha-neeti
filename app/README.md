@@ -10,7 +10,8 @@ and clients poll for progress and the result.
 | `jobs.py` | Runs a planner job, streams progress to Postgres, builds chart data |
 | `db.py` | Postgres tables and queries |
 | `visuals.py` | Chart data per company and across companies, from market data |
-| `report_pdf.py` | PDF export |
+| `report_pdf/` | PDF export |
+| `guards.py` | Client address, admin token and upload size checks |
 | `followups.py` | Follow-up questions on a finished report |
 | `filings.py` | Upload and web-fetch jobs that index annual reports |
 
@@ -30,7 +31,7 @@ and clients poll for progress and the result.
 | `POST /filings/upload` | Index an uploaded annual-report PDF (multipart: `file`, `ticker`, optional `company`, `fiscal_year`) |
 | `POST /filings/fetch` `{ticker, company?, fiscal_year?}` | Find a company's annual report on the web and index it |
 | `GET /filings/jobs/{id}` | Progress of an upload or fetch job |
-| `GET /status` | Usage of each rate-limited LLM bucket |
+| `GET /status` | `available` or `busy`, depending on the remaining LLM quota and the daily cap |
 
 Interactive documentation is served at `/docs`.
 
@@ -101,11 +102,23 @@ dates.
 Upload and fetch share one pipeline, `ingest_file` from filings-rag-mcp
 (chunk, embed, store), run in a worker thread with progress on the job row:
 
-- **Upload** accepts a PDF up to 40 MB, saved under `data/uploads/`.
+- **Upload** accepts a PDF up to 40 MB, saved under `data/uploads/`. Larger
+  files are refused with 413 while they are still arriving.
 - **Fetch** searches for a direct PDF link, ranks candidates, and checks
   that the document names the company before accepting it; the source URL is
   recorded on the job. When nothing qualifies, the job ends with a message
   suggesting an upload.
+
+Anyone can add a report for a company that has none. Replacing an indexed report
+needs the `X-Admin-Token` header with the value of `ADMIN_TOKEN`:
+
+```bash
+curl -X POST https://<api>/filings/upload -H "X-Admin-Token: $ADMIN_TOKEN" \
+     -F ticker=TCS -F fiscal_year=2025-26 -F file=@report.pdf
+```
+
+The old report is removed only after the new one is fully indexed. Citations from
+a report that a visitor added say "uploaded by a visitor" or "found on the web".
 
 A new company can be routed for annual-report analysis as soon as its job
 finishes. An interrupted indexing job restarts from the beginning when retried.
@@ -114,12 +127,16 @@ finishes. An interrupted indexing job restarts from the beginning when retried.
 
 | Variable | Effect |
 | --- | --- |
-| `MAX_DAILY_JOBS` | New research jobs allowed per 24 hours across all visitors (0 disables). Global because it protects a shared LLM quota. |
-| `IP_THROTTLE_PER_MINUTE` | Requests per client IP per minute on job-creating endpoints (default 6). In memory, per process. |
+| `MAX_DAILY_JOBS` | New research and annual-report jobs allowed per 24 hours across all visitors (0 disables). Global because it protects a shared LLM quota. |
+| `MAX_DAILY_FOLLOWUPS` | Follow-up questions answered per 24 hours across all visitors (default 100, 0 disables). |
+| `IP_THROTTLE_PER_MINUTE` | Requests per client IP per minute on job-creating and follow-up endpoints (default 6). In memory, per process. |
+| `TRUSTED_PROXY_COUNT` | How many proxies stand in front of the API (default 1). The client address is the `X-Forwarded-For` entry that many places from the right; anything further left can be forged. Use 0 when the API is reached directly. |
+| `CLIENT_IP_HEADER` | A header the platform always sets to the client address, used instead of `X-Forwarded-For`. `CF-Connecting-IP` on Render, which runs behind Cloudflare. |
+| `ADMIN_TOKEN` | Allows replacing an indexed annual report. While unset, nobody can. |
 | `CORS_ALLOWED_ORIGINS` | Browser origins allowed besides localhost, comma-separated. |
 
-Behind a proxy, run Uvicorn with `--proxy-headers` so client addresses come
-from `X-Forwarded-For`; the Docker image does this.
+Uvicorn's own `FORWARDED_ALLOW_IPS` lists the proxies it accepts forwarded
+headers from (default `127.0.0.1`). It affects request logs, not these limits.
 
 ## Data model
 

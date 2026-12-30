@@ -53,6 +53,7 @@ def ingest_file(
     ticker: str | None = None,
     company: str | None = None,
     fiscal_year: str | None = None,
+    source: str | None = None,
     group_size: int = 60,
     progress_cb=None,
     log=_log,
@@ -63,7 +64,8 @@ def ingest_file(
     CLI run derives ticker/company/fiscal_year FROM that filename's convention
     (see chunking.iter_pdf_chunks); an ad-hoc upload passes all three explicitly
     instead, since its on-disk name is arbitrary (the caller is responsible for
-    giving the saved file a unique name - see app/filings.py). ``progress_cb
+    giving the saved file a unique name - see app/filings.py) and a ``source``
+    (see db.SOURCE_LABELS), which is shown next to citations. ``progress_cb
     (embedded, total)``, if given, fires after every committed batch - a
     job-status endpoint can surface it live.
     """
@@ -94,7 +96,7 @@ def ingest_file(
             group = chunks[start : start + group_size]
             t0 = time.time()
             vectors = embed_documents([c.text for c in group])
-            rows = [{**vars(c), "embedding": v} for c, v in zip(group, vectors)]
+            rows = [{**vars(c), "embedding": v} for c, v in zip(group, vectors, strict=False)]
             db.insert_chunk_batch(conn, rows)
             embedded += len(group)
             log(
@@ -114,6 +116,7 @@ def ingest_file(
             "tabular_chunks": stats["tabular_chunks"],
             "embed_model": config.EMBED_MODEL,
             "embed_dim": config.EMBED_DIM,
+            "source": source,
         }
         db.record_ingestion(conn, meta)
     log(f"  {filename}: DONE ({embedded} chunks)")

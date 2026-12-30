@@ -6,8 +6,9 @@ Embeddings are passed to/from Postgres as the pgvector text literal ``'[a,b,c]'`
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, Iterable, Iterator, Sequence
+from typing import Any
 
 import psycopg2
 import psycopg2.extras
@@ -50,9 +51,18 @@ CREATE TABLE IF NOT EXISTS {config.INGESTIONS_TABLE} (
     tabular_chunks int,
     embed_model  text,
     embed_dim    int,
-    ingested_at  timestamptz NOT NULL DEFAULT now()
+    ingested_at  timestamptz NOT NULL DEFAULT now(),
+    source       text                    -- visitor | web | admin; null for the seeded reports
 );
+ALTER TABLE {config.INGESTIONS_TABLE} ADD COLUMN IF NOT EXISTS source text;
+-- Reports added through the API before the column existed are known by their file names.
+UPDATE {config.INGESTIONS_TABLE}
+   SET source = CASE WHEN filename ~ '_UPLOAD_' THEN 'visitor' ELSE 'web' END
+ WHERE source IS NULL AND filename ~ '_(UPLOAD|FETCH)_[0-9a-f-]{{36}}[.]pdf$';
 """
+
+# How a report that is not part of the seeded set is described next to a citation.
+SOURCE_LABELS = {"visitor": "uploaded by a visitor", "web": "found on the web"}
 
 
 class DBError(RuntimeError):
@@ -111,6 +121,47 @@ def delete_filing(filename: str) -> int:
         return deleted
 
 
+def has_filing(ticker: str) -> bool:
+    """Whether a completed ingestion exists for this ticker."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(f"SELECT EXISTS (SELECT 1 FROM {config.INGESTIONS_TABLE} WHERE ticker = %s)", (ticker,))
+        return cur.fetchone()[0]
+
+
+def delete_unfinished(ticker: str) -> int:
+    """Remove a ticker's chunks whose file never finished ingesting."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""DELETE FROM {config.CHUNKS_TABLE} c
+                WHERE c.ticker = %s AND NOT EXISTS (
+                    SELECT 1 FROM {config.INGESTIONS_TABLE} i WHERE i.filename = c.filename)""",
+            (ticker,),
+        )
+        conn.commit()
+        return cur.rowcount
+
+
+def delete_other_filings(ticker: str, *, keep: str) -> int:
+    """Remove every report of a ticker except the file named `keep`."""
+    with connect() as conn, conn.cursor() as cur:
+        for table in (config.CHUNKS_TABLE, config.INGESTIONS_TABLE):
+            cur.execute(f"DELETE FROM {table} WHERE ticker = %s AND filename <> %s", (ticker, keep))
+        conn.commit()
+        return cur.rowcount
+
+
+def source_label(ticker: str) -> str | None:
+    """Where a report came from, if it is not one of the seeded ones."""
+    with connect() as conn, conn.cursor() as cur:
+        cur.execute(
+            f"""SELECT source FROM {config.INGESTIONS_TABLE}
+                WHERE ticker = %s ORDER BY ingested_at DESC LIMIT 1""",
+            (ticker,),
+        )
+        row = cur.fetchone()
+    return SOURCE_LABELS.get(row[0]) if row else None
+
+
 def insert_chunk_batch(conn, rows: Iterable[dict[str, Any]]) -> None:
     """Insert a batch of chunk dicts (each already carrying its embedding list)."""
     payload = [
@@ -141,14 +192,14 @@ def record_ingestion(conn, meta: dict[str, Any]) -> None:
         cur.execute(
             f"""INSERT INTO {config.INGESTIONS_TABLE}
                 (filename, ticker, company, fiscal_year, pages, chunks, tabular_chunks,
-                 embed_model, embed_dim)
+                 embed_model, embed_dim, source)
                 VALUES (%(filename)s,%(ticker)s,%(company)s,%(fiscal_year)s,%(pages)s,
-                        %(chunks)s,%(tabular_chunks)s,%(embed_model)s,%(embed_dim)s)
+                        %(chunks)s,%(tabular_chunks)s,%(embed_model)s,%(embed_dim)s,%(source)s)
                 ON CONFLICT (filename) DO UPDATE SET
                     pages=EXCLUDED.pages, chunks=EXCLUDED.chunks,
                     tabular_chunks=EXCLUDED.tabular_chunks,
                     embed_model=EXCLUDED.embed_model, embed_dim=EXCLUDED.embed_dim,
-                    ingested_at=now()""",
+                    source=EXCLUDED.source, ingested_at=now()""",
             meta,
         )
     conn.commit()

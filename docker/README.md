@@ -51,5 +51,7 @@ docker build -f docker/frontend.Dockerfile \
 ```
 
 The backend image reads `PORT` (default 8000). Render sets it automatically:
-`render.yaml` deploys `backend.Dockerfile`. Uvicorn runs with proxy headers
-enabled, so per-IP limits see the real client address behind Render or nginx.
+`render.yaml` deploys `backend.Dockerfile`. Per-IP limits
+find the client address through `TRUSTED_PROXY_COUNT` or `CLIENT_IP_HEADER`,
+described in [`app/README.md`](../app/README.md). The default fits the nginx
+container here.

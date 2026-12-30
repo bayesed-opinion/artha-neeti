@@ -25,8 +25,17 @@ services:
       # Protect the shared free-tier LLM quota on a public URL (see app/README.md).
       - key: MAX_DAILY_JOBS
         value: "15"
+      - key: MAX_DAILY_FOLLOWUPS
+        value: "100"
       - key: IP_THROTTLE_PER_MINUTE
         value: "6"
+      # Render sits behind Cloudflare, which sets this header itself and rejects
+      # requests that try to send their own.
+      - key: CLIENT_IP_HEADER
+        value: CF-Connecting-IP
+      # Lets you replace an annual report that is already indexed.
+      - key: ADMIN_TOKEN
+        generateValue: true
       # One specialist agent at a time: each runs its own MCP server process,
       # and two at once can exceed the free plan's 512 MB.
       - key: PLANNER_MAX_CONCURRENCY

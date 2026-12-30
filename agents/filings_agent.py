@@ -200,6 +200,7 @@ _CHUNK_KEEP = (
 _TOP_KEEP = (
     "ticker", "company", "statement_type", "metric", "fiscal_year", "query",
     "semantic_query", "basis", "limitation", "note", "as_of", "count", "pages_returned",
+    "filing_source",
 )
 
 
@@ -308,7 +309,7 @@ def _collect_provenance(call_log: list[dict]) -> dict:
             prov[tool] = {"error": res["error"]}
             continue
         block: dict[str, Any] = {}
-        for k in ("as_of", "note", "fiscal_year", "company", "ticker", "count"):
+        for k in ("as_of", "note", "fiscal_year", "company", "ticker", "count", "filing_source"):
             if k in res:
                 block[k] = res[k]
         block.update(_pages_meta(res.get("results")))
