@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from agents.filings_agent import ingested_tickers
@@ -34,14 +35,42 @@ log = logging.getLogger("arthaneeti.api")
 _TASKS: set[asyncio.Task] = set()
 
 
-@asynccontextmanager
-async def lifespan(_: FastAPI):
+_DB_ERRORS = (db.DBError, filings_db.DBError)
+_DB_RETRY_SECONDS = 30.0
+
+
+def _prepare_database() -> None:
     db.init_schema()
     filings_db.init_schema()
     interrupted = db.fail_stale_jobs()
     if interrupted:
         log.warning("closed %d job(s) left unfinished by a previous process", interrupted)
+
+
+async def _prepare_database_later() -> None:
+    while True:
+        await asyncio.sleep(_DB_RETRY_SECONDS)
+        try:
+            await asyncio.to_thread(_prepare_database)
+        except _DB_ERRORS as exc:
+            log.error("the database is still unavailable: %s", exc)
+        else:
+            log.info("the database is available again")
+            return
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    retry = None
+    try:
+        await asyncio.to_thread(_prepare_database)
+    except _DB_ERRORS as exc:
+        # Exiting here would leave the host restarting the API while visitors wait.
+        log.error("starting without the database: %s", exc)
+        retry = asyncio.create_task(_prepare_database_later())
     yield
+    if retry:
+        retry.cancel()
 
 
 app = FastAPI(
@@ -126,6 +155,18 @@ class ResearchRequest(BaseModel):
         max_length=500,
         examples=["give me a complete research view on TCS"],
     )
+
+
+async def _database_unavailable(_: Request, exc: Exception) -> JSONResponse:
+    log.error("%s", exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database is not available right now. Please try again later."},
+    )
+
+
+for _error in _DB_ERRORS:
+    app.add_exception_handler(_error, _database_unavailable)
 
 
 @app.get("/")

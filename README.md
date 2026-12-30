@@ -114,7 +114,9 @@ flowchart LR
 You need API keys for [Groq](https://console.groq.com),
 [Google Gemini](https://aistudio.google.com) and [Tavily](https://tavily.com),
 all of which have free tiers, and a PostgreSQL database with the `vector`
-extension (a free [Supabase](https://supabase.com) project works).
+extension (a free [Supabase](https://supabase.com) project works). Supabase pauses free
+projects that are not used for a week. Resume the project from its dashboard, and the API
+reconnects by itself.
 
 ```bash
 git clone https://github.com/bayesed-opinion/artha-neeti.git
